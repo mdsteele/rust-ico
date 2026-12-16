@@ -96,21 +96,43 @@ impl IconImage {
         Ok(png_reader)
     }
 
-    fn validate_png_info(info: &png::Info) -> io::Result<()> {
-        if info.width < MIN_WIDTH {
+    fn validate_dimensions(
+        width: u32,
+        height: u32,
+        format: &str,
+    ) -> io::Result<()> {
+        if width < MIN_WIDTH {
             invalid_data!(
-                "Invalid PNG width (was {}, but must be at least {}",
-                info.width,
+                "Invalid {} width (was {}, but must be at least {})",
+                format,
+                width,
                 MIN_WIDTH
             );
         }
-        if info.height < MIN_HEIGHT {
+        if height < MIN_HEIGHT {
             invalid_data!(
-                "Invalid PNG height (was {}, but must be at least {})",
-                info.height,
+                "Invalid {} height (was {}, but must be at least {})",
+                format,
+                height,
                 MIN_HEIGHT
             );
         }
+        let num_pixels = (width as u64).saturating_mul(height as u64);
+        if num_pixels > MAX_PIXELS {
+            invalid_data!(
+                "Invalid {} dimensions ({}x{} = {} pixels, max is {})",
+                format,
+                width,
+                height,
+                num_pixels,
+                MAX_PIXELS
+            );
+        }
+        Ok(())
+    }
+
+    fn validate_png_info(info: &png::Info) -> io::Result<()> {
+        IconImage::validate_dimensions(info.width, info.height, "PNG")?;
         if info.bit_depth != png::BitDepth::Eight {
             // TODO: Support other bit depths.
             invalid_data!("Unsupported PNG bit depth: {:?}", info.bit_depth);
@@ -282,6 +304,7 @@ impl IconImage {
             );
         }
         let height = height as u32;
+        IconImage::validate_dimensions(width, height, "BMP")?;
         Ok((width, height))
     }
 
