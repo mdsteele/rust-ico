@@ -69,6 +69,16 @@ impl IconDir {
             None => invalid_data!("Invalid resource type ({})", restype),
         };
         let num_entries = reader.read_u16::<LittleEndian>()? as usize;
+        let header_and_dir_len = 6u64 + 16u64 * (num_entries as u64);
+        if header_and_dir_len > file_len {
+            invalid_data!(
+                "ICO directory header requires {} bytes for {} entries, \
+                 but file is only {} bytes",
+                header_and_dir_len,
+                num_entries,
+                file_len
+            );
+        }
         let mut entries = Vec::<IconDirEntry>::with_capacity(num_entries);
         let mut spans = Vec::<(u32, u32)>::with_capacity(num_entries);
         for _ in 0..num_entries {
@@ -544,6 +554,59 @@ mod tests {
         assert_eq!(image.width(), width);
         assert_eq!(image.height(), height);
         assert_eq!(image.rgba_data(), rgba.as_slice());
+    }
+
+    #[test]
+    fn reject_truncated_entry_directory_before_alloc() {
+        // 6-byte ICONDIR header claiming 65535 entries with no entry bytes.
+        let input: &[u8] = b"\x00\x00\x01\x00\xff\xff";
+        let err = IconDir::read(Cursor::new(input)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn reject_oversized_png_dimensions() {
+        // Minimal PNG signature + IHDR chunk claiming 100000x100000 (RGBA, 8-bit).
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&13u32.to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(b"IHDR");
+        ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        png.extend_from_slice(&ihdr);
+        // Valid CRC-32 for the IHDR chunk above (computed by png crate check).
+        let crc = crc32_ieee(&ihdr);
+        png.extend_from_slice(&crc.to_be_bytes());
+        let err = IconImage::read_png(Cursor::new(&png)).err().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn reject_oversized_bmp_dimensions() {
+        // 40-byte BITMAPINFOHEADER claiming 100000x100000 (height stored as 200000).
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&100_000i32.to_le_bytes());
+        bmp.extend_from_slice(&200_000i32.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes()); // planes
+        bmp.extend_from_slice(&32u16.to_le_bytes()); // bpp
+        bmp.extend_from_slice(&[0u8; 24]);
+        let err = IconImage::read_bmp(Cursor::new(&bmp)).err().unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    fn crc32_ieee(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in data {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        !crc
     }
 }
 
