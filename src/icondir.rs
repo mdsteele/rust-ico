@@ -529,6 +529,66 @@ mod tests {
         assert_eq!(image.rgba_data(), rgba);
     }
 
+    fn read_png(
+        color: png::ColorType,
+        depth: png::BitDepth,
+        palette: &'static [u8],
+        transparency: &'static [u8],
+        data: &[u8],
+    ) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, 2, 1);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        if !palette.is_empty() {
+            encoder.set_palette(palette);
+        }
+        if !transparency.is_empty() {
+            encoder.set_trns(transparency);
+        }
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(data).unwrap();
+        writer.finish().unwrap();
+        IconImage::read_png(Cursor::new(file)).unwrap().into_rgba_data()
+    }
+
+    #[test]
+    fn read_png_palette() {
+        use png::{BitDepth, ColorType};
+        let palette = b"\x0a\x14\x1e\x28\x32\x3c";
+        let rgba = b"\x28\x32\x3c\xff\x0a\x14\x1e\x80";
+        let indexed = ColorType::Indexed;
+        let data = read_png(indexed, BitDepth::One, palette, b"\x80", b"\x80");
+        assert_eq!(data, rgba);
+        let data =
+            read_png(indexed, BitDepth::Eight, palette, b"\x80", b"\x01\x00");
+        assert_eq!(data, rgba);
+    }
+
+    #[test]
+    fn read_png_other_bit_depths() {
+        use png::{BitDepth, ColorType};
+        let gray = ColorType::Grayscale;
+        let data = read_png(gray, BitDepth::Four, b"", b"", b"\x3f");
+        assert_eq!(data, b"\x33\x33\x33\xff\xff\xff\xff\xff");
+        let data =
+            read_png(gray, BitDepth::Sixteen, b"", b"", b"\x33\x00\xff\xff");
+        assert_eq!(data, b"\x33\x33\x33\xff\xff\xff\xff\xff");
+    }
+
+    #[test]
+    fn read_png_transparent_color() {
+        use png::{BitDepth, ColorType};
+        let data = read_png(
+            ColorType::Rgb,
+            BitDepth::Eight,
+            b"",
+            b"\x00\x01\x00\x02\x00\x03",
+            b"\x01\x02\x03\x04\x05\x06",
+        );
+        assert_eq!(data, b"\x01\x02\x03\x00\x04\x05\x06\xff");
+    }
+
     #[test]
     fn image_data_round_trip() {
         // Create an image:
