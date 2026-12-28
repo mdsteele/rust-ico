@@ -87,7 +87,11 @@ impl IconImage {
     pub(crate) fn read_png_info<R: BufRead + Seek>(
         reader: R,
     ) -> io::Result<png::Reader<R>> {
-        let decoder = png::Decoder::new(reader);
+        let mut decoder = png::Decoder::new(reader);
+        // Expand palettes, transparent colors and low bit depths, and reduce 16
+        // bits per channel to 8.
+        decoder
+            .set_transformations(png::Transformations::normalize_to_color8());
         let png_reader = match decoder.read_info() {
             Ok(png_reader) => png_reader,
             Err(error) => invalid_data!("Malformed PNG data: {}", error),
@@ -132,12 +136,7 @@ impl IconImage {
     }
 
     fn validate_png_info(info: &png::Info) -> io::Result<()> {
-        IconImage::validate_dimensions(info.width, info.height, "PNG")?;
-        if info.bit_depth != png::BitDepth::Eight {
-            // TODO: Support other bit depths.
-            invalid_data!("Unsupported PNG bit depth: {:?}", info.bit_depth);
-        }
-        Ok(())
+        IconImage::validate_dimensions(info.width, info.height, "PNG")
     }
 
     /// Decodes an image from a PNG file.  Returns an error if the PNG data is
@@ -153,7 +152,8 @@ impl IconImage {
             Ok(_) => {}
             Err(error) => invalid_data!("Malformed PNG data: {}", error),
         }
-        let rgba_data = match png_reader.info().color_type {
+        let (color_type, _) = png_reader.output_color_type();
+        let rgba_data = match color_type {
             png::ColorType::Rgba => buffer,
             png::ColorType::Rgb => {
                 let num_pixels = buffer.len() / 3;
@@ -188,11 +188,8 @@ impl IconImage {
                 rgba
             }
             png::ColorType::Indexed => {
-                // TODO: Implement ColorType::Indexed conversion
-                invalid_data!(
-                    "Unsupported PNG color type: {:?}",
-                    png_reader.info().color_type
-                );
+                // The decoder expands palettes, so this is never returned.
+                invalid_data!("Unsupported PNG color type: {:?}", color_type);
             }
         };
         Ok(IconImage::from_rgba_data(
